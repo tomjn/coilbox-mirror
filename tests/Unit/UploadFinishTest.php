@@ -419,4 +419,68 @@ final class UploadFinishTest extends TestCase
         $this->assertFileDoesNotExist($this->paths->partial() . '/upload-up-1');
         $this->assertFileDoesNotExist($this->paths->maps() . '/test.sd7');
     }
+
+    private const TRACK = '9f2c4b1ad07e5386c1f4a92b6e8d0375.cbtrack';
+
+    private function trackToken(?string $replaces): string
+    {
+        $fields = ['filename' => self::TRACK, 'kind' => 'track'];
+        if ($replaces !== null) {
+            $fields['replaces'] = $replaces;
+        }
+        return $this->token($fields);
+    }
+
+    public function test_track_upload_replaces_the_held_track_with_the_named_hash(): void
+    {
+        file_put_contents($this->paths->tracks() . '/' . self::TRACK, 'old track');
+        Listing::write($this->paths, Listing::build($this->paths, null, self::NOW));
+
+        $r = $this->upload($this->trackToken(hash('sha256', 'old track')));
+
+        $this->assertSame(201, $r->status);
+        $this->assertSame('tracks/' . self::TRACK, $r->body['path']);
+        $this->assertSame($this->body, file_get_contents($this->paths->tracks() . '/' . self::TRACK));
+        $this->assertSame(['.', '..', self::TRACK], scandir($this->paths->tracks()));
+        $listed = array_values(array_filter(Listing::entries(Listing::load($this->paths)), fn (array $f) => $f['kind'] === 'track'));
+        $this->assertCount(1, $listed);
+        $this->assertSame(hash('sha256', $this->body), $listed[0]['sha256']);
+        $this->assertSame(strlen($this->body), $listed[0]['size']);
+    }
+
+    public function test_track_upload_naming_another_hash_is_refused(): void
+    {
+        file_put_contents($this->paths->tracks() . '/' . self::TRACK, 'old track');
+        $r = $this->upload($this->trackToken(hash('sha256', 'some other track')));
+        $this->assertSame(409, $r->status);
+        $this->assertSame(['error' => 'exists'], $r->body);
+        $this->assertSame('old track', file_get_contents($this->paths->tracks() . '/' . self::TRACK));
+        $this->assertFileDoesNotExist($this->paths->partial() . '/upload-up-1');
+        $this->assertFileDoesNotExist($this->paths->state() . '/used/up-1');
+    }
+
+    public function test_track_upload_without_replaces_is_refused_when_the_name_is_held(): void
+    {
+        file_put_contents($this->paths->tracks() . '/' . self::TRACK, 'old track');
+        $r = $this->upload($this->trackToken(null));
+        $this->assertSame(409, $r->status);
+        $this->assertSame('old track', file_get_contents($this->paths->tracks() . '/' . self::TRACK));
+    }
+
+    public function test_track_upload_with_replaces_is_placed_when_no_file_has_the_name(): void
+    {
+        $r = $this->upload($this->trackToken(hash('sha256', 'old track')));
+        $this->assertSame(201, $r->status);
+        $this->assertSame($this->body, file_get_contents($this->paths->tracks() . '/' . self::TRACK));
+    }
+
+    public function test_track_upload_replaces_a_held_track_in_other_letter_case(): void
+    {
+        $upper = strtoupper(substr(self::TRACK, 0, 32)) . '.cbtrack';
+        file_put_contents($this->paths->tracks() . '/' . $upper, 'old track');
+        $r = $this->upload($this->trackToken(hash('sha256', 'old track')));
+        $this->assertSame(201, $r->status);
+        $this->assertSame(['.', '..', self::TRACK], scandir($this->paths->tracks()));
+        $this->assertSame($this->body, file_get_contents($this->paths->tracks() . '/' . self::TRACK));
+    }
 }

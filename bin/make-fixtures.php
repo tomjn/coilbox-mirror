@@ -95,6 +95,22 @@ $tokenJson = Json::encode($tokenPayload);
 $write('token.payload.json', $tokenJson);
 $write('token.txt', B64::encode($tokenJson) . '.' . B64::encode(Crypto::sign(Crypto::CTX_TOKEN, $tokenJson, $hub['secret'])));
 
+// Upload token for a track that replaces the held track of the same match.
+$replaceTokenPayload = [
+    'v' => 1,
+    'mirror' => $mirrorId,
+    'upload' => 'up-0002',
+    'sha256' => hash('sha256', 'new track'),
+    'size' => strlen('new track'),
+    'filename' => '9f2c4b1ad07e5386c1f4a92b6e8d0375.cbtrack',
+    'kind' => 'track',
+    'start_by' => $generatedAt + 3600,
+    'replaces' => hash('sha256', 'old track'),
+];
+$replaceTokenJson = Json::encode($replaceTokenPayload);
+$write('token-replace.payload.json', $replaceTokenJson);
+$write('token-replace.txt', B64::encode($replaceTokenJson) . '.' . B64::encode(Crypto::sign(Crypto::CTX_TOKEN, $replaceTokenJson, $hub['secret'])));
+
 // Catalogue, signed by the hub key.
 $catalogue = [
     'v' => 1,

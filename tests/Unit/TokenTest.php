@@ -55,6 +55,29 @@ final class TokenTest extends TestCase
         $this->assertSame('x.sd7', $t->filename);
         $this->assertSame('map', $t->kind);
         $this->assertSame(1795000000, $t->startBy);
+        $this->assertNull($t->replaces);
+    }
+
+    /** @return array<string, mixed> */
+    private static function trackPayload(): array
+    {
+        return [...self::payload(), 'kind' => 'track', 'filename' => '9f2c4b1ad07e5386c1f4a92b6e8d0375.cbtrack'];
+    }
+
+    public function test_track_token_may_name_the_file_it_replaces(): void
+    {
+        $hub = Signer::keypair(1);
+        $old = str_repeat('b', 64);
+        $t = Token::verify(Signer::token([...self::trackPayload(), 'replaces' => $old], $hub['secret']), [$hub['public']], 'm1');
+        $this->assertSame('track', $t->kind);
+        $this->assertSame($old, $t->replaces);
+    }
+
+    public function test_track_token_without_replaces_is_accepted(): void
+    {
+        $hub = Signer::keypair(1);
+        $t = Token::verify(Signer::token(self::trackPayload(), $hub['secret']), [$hub['public']], 'm1');
+        $this->assertNull($t->replaces);
     }
 
     public function test_engine_token_is_accepted(): void
@@ -157,6 +180,13 @@ final class TokenTest extends TestCase
             'missing filename' => [$without('filename')],
             'missing kind' => [$without('kind')],
             'missing start_by' => [$without('start_by')],
+            'replaces on a map' => [[...$p, 'replaces' => self::SHA]],
+            'replaces on a replay' => [[...$p, 'kind' => 'replay', 'filename' => '9f2c4b1ad07e5386c1f4a92b6e8d0375.sdfz', 'replaces' => self::SHA]],
+            'replaces upper case' => [[...self::trackPayload(), 'replaces' => strtoupper(self::SHA)]],
+            'replaces short' => [[...self::trackPayload(), 'replaces' => substr(self::SHA, 1)]],
+            'replaces null' => [[...self::trackPayload(), 'replaces' => null]],
+            'replaces not a string' => [[...self::trackPayload(), 'replaces' => 1]],
+            'replaces with an extra field' => [[...self::trackPayload(), 'replaces' => self::SHA, 'extra' => 1]],
         ];
     }
 

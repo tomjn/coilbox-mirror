@@ -46,6 +46,8 @@ final class Report
             'unknown' => $unknown,
             // The hub sends this mirror only these kinds. Mirrors on releases before engines send no kinds.
             'kinds' => Paths::KINDS,
+            // The hub sends a track upload that replaces a held track only to mirrors that list replace_track.
+            'features' => ['replace_track'],
         ]);
     }
 

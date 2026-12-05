@@ -82,6 +82,19 @@ final class FixturesTest extends TestCase
         $this->assertSame(Json::encode($payload), B64::decode($encoded));
     }
 
+    public function test_replace_token_fixture_verifies(): void
+    {
+        $text = self::read('token-replace.txt');
+        $payload = self::readJson('token-replace.payload.json');
+        $token = Token::verify($text, [self::key('hub_public_key')], $payload['mirror']);
+
+        $this->assertSame('track', $token->kind);
+        $this->assertSame($payload['replaces'], $token->replaces);
+
+        [$encoded] = explode('.', $text);
+        $this->assertSame(Json::encode($payload), B64::decode($encoded));
+    }
+
     public function test_both_catalogue_fixtures_verify_in_order(): void
     {
         $paths = TempMirror::create();
