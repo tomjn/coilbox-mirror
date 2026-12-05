@@ -310,6 +310,9 @@ The cap is the largest document that can hold `2 x A + 1` entries, where `A` is 
 The policy behind the factor of 2 is that a peer's listing may hold as many unknown files as the catalogue lists files. A mirror on a release before replays does not count the catalogue's replays and tracks in `A`, but a newer peer's listing holds them, so it skips that peer once they push the listing over its cap. Every such mirror must upgrade to a release with replays. A peer that has uploaded more fresh files than that, which the catalogue does not list yet, is skipped, with a log line, until the catalogue catches up. A peer over the cap, or with a missing or invalid listing, never stops the sync. The mirror moves on to the next peer.
 
 Fixture: `fixtures/listing.json`.
+### Reading tracks from another site
+
+A page on any site may read a track in the browser at `{base_url}/tracks/<filename>`. The hub's replay pages read it one part at a time with a `Range` header. Every answer for a `.cbtrack` file, including `206` and `304`, carries `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, ETag`. An `OPTIONS` preflight answers `204` with `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Allow-Headers: Range` and `Access-Control-Max-Age: 86400`. The web server sends these headers, through `tracks/.htaccess` on Apache or the site config on nginx. Listing pages and files outside `tracks/` do not carry them.
 
 ## 6. Catalogue and signature
 
