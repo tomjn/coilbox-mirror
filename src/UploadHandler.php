@@ -191,12 +191,31 @@ final class UploadHandler
                 throw new ProtocolError('write_failed');
             }
             $wanted = mb_strtolower($token->filename);
+            $replaced = [];
             foreach ($names as $name) {
-                if (mb_strtolower($name) === $wanted) {
+                if (mb_strtolower($name) !== $wanted) {
+                    continue;
+                }
+                // A track upload may replace the held track for the same match, but only the one the hub named.
+                if ($token->replaces === null) {
                     throw new ProtocolError('exists');
                 }
+                $held = hash_file('sha256', "$dir/$name");
+                if ($held === false) {
+                    throw new ProtocolError('write_failed');
+                }
+                if (!hash_equals($token->replaces, $held)) {
+                    throw new ProtocolError('exists');
+                }
+                $replaced[] = $name;
             }
 
+            // A held name in other letter case is not the upload's name, so the rename would leave it beside the new file.
+            foreach ($replaced as $name) {
+                if ($name !== $token->filename && !@unlink("$dir/$name")) {
+                    throw new ProtocolError('write_failed');
+                }
+            }
             if (!@rename($partialPath, "$dir/$token->filename")) {
                 throw new ProtocolError('write_failed');
             }

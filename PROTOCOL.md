@@ -67,7 +67,7 @@ base64url(payload) "." base64url(signature)
 
 The token has exactly two parts split on a single `.`. The payload is a JSON object. The signature covers the decoded payload bytes with the token context. Key order and whitespace in the payload do not matter, because the mirror verifies the bytes as sent.
 
-The payload has exactly these eight keys. A missing key or an extra key makes the token invalid.
+The payload has exactly these eight keys, plus `replaces` on a track token that replaces a held track. A missing key or an extra key makes the token invalid.
 
 | Key | Type | Rule |
 | --- | --- | --- |
@@ -79,6 +79,9 @@ The payload has exactly these eight keys. A missing key or an extra key makes th
 | `filename` | string | A valid filename for the kind, see below. |
 | `kind` | string | `map`, `game`, `engine`, `replay` or `track`. |
 | `start_by` | integer | The last second at which the first chunk may arrive. |
+| `replaces` | string | Optional. 64 lowercase hex characters, the SHA-256 of the held file this upload replaces. Valid only when `kind` is `track`. |
+
+A track's name is its match's game id, so a track from a newer recorder version has the same name as the old one. `replaces` lets that upload take the old file's place. See step 2 of "Finishing an upload" in section 3. The hub sends a token with `replaces` only to a mirror whose last report has `replace_track` in `features` (section 7). Mirrors on earlier releases answer `bad_token`.
 
 ### Filenames
 
@@ -96,14 +99,14 @@ The mirror checks a token in this order. The first failure ends the check.
 
 1. The token splits into two parts and both decode as base64url. Otherwise `bad_token`.
 2. The signature verifies with one of the trusted hub keys. Otherwise `bad_token`.
-3. The payload is a JSON object with exactly the eight keys, and every value passes its rule. Otherwise `bad_token`.
+3. The payload is a JSON object with exactly the eight keys, or nine with `replaces`, and every value passes its rule. Otherwise `bad_token`.
 4. The `mirror` value equals this mirror's id. Otherwise `wrong_mirror`.
 
 The id check comes after the signature check on purpose. Someone without a valid signature learns nothing about the mirror's id. The `start_by` check happens later, at the first chunk (see section 3).
 
 A token is valid for one upload id. When the file is finished, the mirror records the id as used, and a later `POST` with that token gets `used`. A later `GET` answers `200` with `complete` set to `true`.
 
-Fixtures: `fixtures/token.txt` and `fixtures/token.payload.json`, which holds the decoded payload as the hub serialised it.
+Fixtures: `fixtures/token.txt` and `fixtures/token.payload.json`, which holds the decoded payload as the hub serialised it. `fixtures/token-replace.txt` and `fixtures/token-replace.payload.json` are a track token with `replaces`.
 
 ## 3. Upload HTTP API
 
@@ -176,7 +179,7 @@ The last chunk, after the file is in place:
 When the last chunk arrives, the mirror takes the disk lock and does this.
 
 1. Hash the partial file. If the hash is not the token's `sha256`, delete the partial and answer `hash_mismatch`. The uploader must start again from offset 0.
-2. List the target folder. If any entry has the same name in any letter case, delete the partial and answer `exists`. This holds even when the bytes are the same. The hub treats names as equal ignoring case, so the mirror does too.
+2. List the target folder. If any entry has the same name in any letter case, delete the partial and answer `exists`. This holds even when the bytes are the same. The hub treats names as equal ignoring case, so the mirror does too. The one exception is a token with `replaces`. When every entry with the name has the SHA-256 in `replaces`, the mirror deletes any entry whose name differs in letter case and goes on to step 3, which moves the new file over the old one. If an entry has any other hash, the answer is `exists`.
 3. Move the file into the kind's folder under its original name.
 4. Record the upload id as used.
 5. Add the file to `listing.json` (section 5) and send an `upload` report to the hub (section 7). A failure in this step does not fail the upload.
@@ -472,6 +475,7 @@ The hub verifies `sig` over the decoded payload bytes with the public key it has
 | `held` | list of strings | The SHA-256 of every file in the mirror's listing. Each hash appears once, sorted as plain strings. |
 | `unknown` | list of objects | Every listed file whose hash is not in the held catalogue's `archives` or usable `engines`, `replays` and `tracks`. |
 | `kinds` | list of strings | The kinds the mirror takes, always `["map", "game", "engine", "replay", "track"]`. Mirrors on releases before engines leave it out. |
+| `features` | list of strings | Protocol features the mirror supports, always `["replace_track"]`. `replace_track` means it takes a track token with `replaces` (section 2). Mirrors on earlier releases leave it out. |
 
 Each `unknown` entry has `filename`, `kind`, `size` and `sha256`, taken from the listing. A file counts as known by its hash alone, so the same bytes under another name are not unknown.
 
@@ -543,6 +547,7 @@ The hub's public key. `next` is present only while the hub is rotating to a new 
 | `keys.json` | The test keys, as base64url seeds, secret keys and public keys, with a `note` that they are for tests only. |
 | `token.txt` | A signed upload token for the mirror `jj-darkstars`. |
 | `token.payload.json` | The decoded payload of that token. |
+| `token-replace.txt`, `token-replace.payload.json` | A signed track token with `replaces`, and its decoded payload. |
 | `catalogue.json`, `catalogue.sig` | Sequence 1, signed by the hub key. |
 | `catalogue-rotated.json`, `catalogue-rotated.sig` | Sequence 2, signed by the rotated key, with `next_key`. |
 | `listing.json` | A mirror listing with three files. |

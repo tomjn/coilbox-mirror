@@ -17,6 +17,8 @@ final class Token
         public readonly string $filename,
         public readonly string $kind,
         public readonly int $startBy,
+        /** The SHA-256 of the held track this upload replaces, or null for an upload that replaces nothing. */
+        public readonly ?string $replaces,
     ) {
     }
 
@@ -48,7 +50,16 @@ final class Token
         }
 
         $p = Json::decodeObject($payload);
-        if ($p === null || count($p) !== count(self::FIELDS) || array_diff(self::FIELDS, array_keys($p)) !== []) {
+        // A track token may carry a ninth key, replaces. Its kind is checked below.
+        $fields = $p !== null && array_key_exists('replaces', $p) ? [...self::FIELDS, 'replaces'] : self::FIELDS;
+        if ($p === null || count($p) !== count($fields) || array_diff($fields, array_keys($p)) !== []) {
+            throw new ProtocolError('bad_token');
+        }
+        $replaces = $p['replaces'] ?? null;
+        if (
+            array_key_exists('replaces', $p)
+            && ($p['kind'] !== 'track' || !is_string($replaces) || preg_match('/\A[0-9a-f]{64}\z/', $replaces) !== 1)
+        ) {
             throw new ProtocolError('bad_token');
         }
         if (
@@ -69,7 +80,7 @@ final class Token
             throw new ProtocolError('wrong_mirror');
         }
 
-        return new self($p['mirror'], $p['upload'], $p['sha256'], $p['size'], $p['filename'], $p['kind'], $p['start_by']);
+        return new self($p['mirror'], $p['upload'], $p['sha256'], $p['size'], $p['filename'], $p['kind'], $p['start_by'], $replaces);
     }
 
     /** @throws ProtocolError expired once the start-by time has passed */

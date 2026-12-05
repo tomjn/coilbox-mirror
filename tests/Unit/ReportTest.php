@@ -76,14 +76,16 @@ final class ReportTest extends TestCase
             'held' => [self::NEW, self::KNOWN],
             'unknown' => [['filename' => 'new.sd7', 'kind' => 'map', 'size' => 123, 'sha256' => self::NEW]],
             'kinds' => ['map', 'game', 'engine', 'replay', 'track'],
+            'features' => ['replace_track'],
         ], Json::decodeObject($json));
     }
 
-    public function test_payload_carries_kinds_after_unknown(): void
+    public function test_payload_carries_kinds_and_features_after_unknown(): void
     {
         $doc = Json::decodeObject(Report::payload($this->config(), null, $this->listing(), 'sync', null, 1795000002));
-        $this->assertSame(['unknown', 'kinds'], array_slice(array_keys($doc), -2));
+        $this->assertSame(['unknown', 'kinds', 'features'], array_slice(array_keys($doc), -3));
         $this->assertSame(['map', 'game', 'engine', 'replay', 'track'], $doc['kinds']);
+        $this->assertSame(['replace_track'], $doc['features']);
     }
 
     private const ENGINE = 'recoil_2026.09.03_arm64-macos.7z';
