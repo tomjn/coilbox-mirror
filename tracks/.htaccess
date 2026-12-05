@@ -19,4 +19,20 @@ HeaderName ../listing-header.html
   Require all granted
   # RemoveHandler does not undo a server-level SetHandler, so switch the handler off here too.
   SetHandler None
+
+  # Any site may read a track in the browser, one range at a time. The hub's replay pages do.
+  <IfModule mod_headers.c>
+    Header always set Access-Control-Allow-Origin "*"
+    Header always set Access-Control-Expose-Headers "Content-Range, Content-Length, Accept-Ranges, ETag"
+    Header always set Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Range"
+    Header always set Access-Control-Max-Age "86400"
+  </IfModule>
 </FilesMatch>
+
+# The browser asks before it sends a Range header. Answer 204 with the headers above.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_METHOD} =OPTIONS
+  RewriteRule \.(?i:cbtrack)$ - [R=204,L]
+</IfModule>
