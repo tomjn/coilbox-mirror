@@ -39,6 +39,7 @@ Anyone can offer a mirror. The hub only sends players and uploads to mirrors it 
    - `.htaccess`
    - `listing.css`
    - `listing-header.sample.html`
+   - `robots.txt`
    - `upload.php`
    - `limits.php`
    - `identity.php`
@@ -138,6 +139,20 @@ Without `listing-header.html` the pages still list the files and keep the hub's 
 
 On Apache the listing style needs the host to let `.htaccess` files set `Indexes` options. DreamHost does. On a host that does not, `maps/` answers 500 and `php bin/check.php --url=...` says so. To fall back to a plain listing, delete the lines under the `Listing style` comment in the `.htaccess` file of each of those folders.
 
+## Keep crawlers off the files
+
+The mirror asks search engines and other crawlers to stay out of `maps/`, `games/`, `engines/`, `replays/` and `tracks/`. This keeps download counts to real people, and you do not pay for the bandwidth crawlers use.
+
+It does this in three ways:
+
+- `robots.txt` disallows the five folders
+- every file and listing page in those folders sends the header `X-Robots-Tag: noindex, nofollow`
+- every link on a listing page carries `rel="nofollow"`
+
+The folder `.htaccess` files and `examples/nginx.conf` do all of this. If you write your own web server config, keep all three. On Apache the `rel="nofollow"` links need `mod_substitute`. Without it the listing still works and the header still applies.
+
+`robots.txt` only works at the top of the domain. If the mirror sits in a subfolder, add its folders to the domain's own `robots.txt`, for example `Disallow: /mirror/maps/`.
+
 ## What the mirror serves
 
 - `maps/` and `games/` hold the archives
@@ -189,6 +204,15 @@ You must upgrade every mirror on an earlier release, because it stops copying fi
 2. Let the web server and cron write to both folders, as for `maps/`.
 3. On nginx, add `replays` and `tracks` to the folder `location` in your site config, as in `examples/nginx.conf`, then reload nginx.
 4. Run `php bin/check.php --url=https://mirror.example.org`.
+
+## Upgrade to a release that keeps crawlers off
+
+1. Update the files, including `robots.txt` and the `.htaccess` files in `maps/`, `games/`, `engines/`, `replays/` and `tracks/`. With `git pull` they arrive by themselves.
+2. On nginx, make three changes to your site config, as in `examples/nginx.conf`, then reload nginx:
+   - add a `location = /robots.txt` block
+   - in the folder `location` and the `.cbtrack` `location`, add `add_header X-Robots-Tag "noindex, nofollow" always;`. The folder `location` must also repeat the server's other three `add_header` lines, because nginx drops them once a `location` has its own
+   - in the folder `location`, change `sub_filter_once on;` to `sub_filter_once off;` and add `sub_filter '<a href=' '<a rel="nofollow" href=';`
+3. Check that `https://<your mirror>/robots.txt` answers 200.
 
 ## Set up by hand
 
