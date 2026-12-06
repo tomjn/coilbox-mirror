@@ -1,0 +1,8 @@
+# Keeps crawlers off the files and their listings, so download counts reflect people
+# and the mirror does not pay for crawler bandwidth.
+User-agent: *
+Disallow: /maps/
+Disallow: /games/
+Disallow: /engines/
+Disallow: /replays/
+Disallow: /tracks/
