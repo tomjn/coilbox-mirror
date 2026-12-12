@@ -95,6 +95,61 @@ final class Catalogue
     }
 
     /**
+     * Returns the hashes on the removal list, as a set.
+     *
+     * @param array<string, mixed> $doc a held catalogue, read without checking it again
+     * @return array<string, true>
+     */
+    public static function removedHashes(array $doc): array
+    {
+        $hashes = [];
+        foreach (self::listOf($doc, 'removed') as $entry) {
+            if (is_string($entry['sha256'] ?? null)) {
+                $hashes[$entry['sha256']] = true;
+            }
+        }
+        return $hashes;
+    }
+
+    /**
+     * Returns the lowercase filenames on the removal list that the catalogue does not list again with a hash that
+     * is not removed, as a set. A removed engine build can be replaced by a new build with the same name, and the
+     * old build's removal entry keeps its filename, so only these names still block files.
+     *
+     * @param array<string, mixed> $doc a held catalogue, read without checking it again
+     * @return array<string, true>
+     */
+    public static function blockedNames(array $doc): array
+    {
+        $names = [];
+        foreach (self::listOf($doc, 'removed') as $entry) {
+            if (is_string($entry['filename'] ?? null)) {
+                $names[mb_strtolower($entry['filename'])] = true;
+            }
+        }
+        if ($names === []) {
+            return [];
+        }
+        $removed = self::removedHashes($doc);
+        $listed = self::listOf($doc, 'archives');
+        foreach (Paths::OWN_LIST_KINDS as $kind) {
+            $listed = [...$listed, ...self::ownList($doc, $kind)[0]];
+        }
+        foreach ($listed as $entry) {
+            if (is_string($entry['filename'] ?? null) && is_string($entry['sha256'] ?? null) && !isset($removed[$entry['sha256']])) {
+                unset($names[mb_strtolower($entry['filename'])]);
+            }
+        }
+        return $names;
+    }
+
+    /** @return list<array<mixed>> the entries of a top-level list that are objects, or none */
+    private static function listOf(array $doc, string $key): array
+    {
+        return is_array($doc[$key] ?? null) ? array_values(array_filter($doc[$key], is_array(...))) : [];
+    }
+
+    /**
      * @param list<string> $trustedKeys
      * @return string the raw endorsed public key
      * @throws CatalogueRejected bad_key_endorsement

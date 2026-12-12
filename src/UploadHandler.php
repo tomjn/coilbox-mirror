@@ -113,7 +113,9 @@ final class UploadHandler
             // A partial with no bytes is a first chunk, so the start-by and removal checks apply.
             if ($have === 0) {
                 $token->checkStartBy(($this->now)());
-                if ($this->store->isRemoved($token->sha256, $token->filename)) {
+                // Only the hash is checked. The hub signed the token after its own name checks, and a removed
+                // engine build may be replaced by a new one with the same name.
+                if ($this->store->isRemoved($token->sha256)) {
                     throw new ProtocolError('removed');
                 }
             }
@@ -210,6 +212,11 @@ final class UploadHandler
                 $replaced[] = $name;
             }
 
+            // The hub lists an upload only after a mirror reports it. Until then the catalogue may still remove
+            // this name, so mark the hash or the next sync deletes the file.
+            if ($this->store->isNameBlocked($token->filename) && !@touch($this->paths->uploaded() . '/' . $hash)) {
+                throw new ProtocolError('write_failed');
+            }
             // A held name in other letter case is not the upload's name, so the rename would leave it beside the new file.
             foreach ($replaced as $name) {
                 if ($name !== $token->filename && !@unlink("$dir/$name")) {

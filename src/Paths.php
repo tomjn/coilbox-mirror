@@ -85,12 +85,22 @@ final class Paths
         return $this->root . '/private/state';
     }
 
-    /** Creates the state and used-marker folders when they are missing. */
+    /**
+     * Holds one empty file per hash uploaded under a removed filename that the catalogue does not list yet, so
+     * sync keeps the upload until the hub lists it.
+     */
+    public function uploaded(): string
+    {
+        return $this->state() . '/uploaded';
+    }
+
+    /** Creates the state, used-marker and upload-marker folders when they are missing. */
     public function ensureState(): void
     {
-        $used = $this->state() . '/used';
-        if (!is_dir($used) && !@mkdir($used, 0700, true) && !is_dir($used)) {
-            throw new \RuntimeException("Cannot create $used");
+        foreach ([$this->state() . '/used', $this->uploaded()] as $dir) {
+            if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+                throw new \RuntimeException("Cannot create $dir");
+            }
         }
     }
 
