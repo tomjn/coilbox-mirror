@@ -148,7 +148,7 @@ The mirror handles a `POST` in this order.
 3. Read the `chunk` part. A missing part, a failed PHP upload or an unreadable file is `bad_request`. An empty chunk is `bad_request`.
 4. Take a lock on the partial file, so two requests for one upload cannot interleave. Check again whether the upload became used while waiting.
 5. If the partial file already holds `size` bytes, an earlier finish was cut short, for example because PHP was stopped while hashing. Ignore the chunk and the offset, and finish the upload (below).
-6. If the partial file holds no bytes, this is a first chunk. Answer `expired` if the current time is later than `start_by`. Answer `removed` if the catalogue the mirror holds lists this file's hash, or its filename in any letter case, as removed.
+6. If the partial file holds no bytes, this is a first chunk. Answer `expired` if the current time is later than `start_by`. Answer `removed` if the catalogue the mirror holds lists this file's hash as removed. A removed filename does not refuse an upload with a new hash. The hub signs a token only after its own checks, and it still refuses a removed map's name.
 7. Read `X-Mirror-Offset`. A missing or malformed value is `bad_request`. If it does not equal the number of bytes the mirror holds, answer `bad_offset`.
 8. If the bytes held plus the chunk would pass `size`, answer `too_large`.
 9. Append the chunk. If the write comes up short, cut the partial back to its old length and answer `write_failed`.
@@ -179,14 +179,15 @@ The last chunk, after the file is in place:
 When the last chunk arrives, the mirror takes the disk lock and does this.
 
 1. Hash the partial file. If the hash is not the token's `sha256`, delete the partial and answer `hash_mismatch`. The uploader must start again from offset 0.
-2. List the target folder. If any entry has the same name in any letter case, delete the partial and answer `exists`. This holds even when the bytes are the same. The hub treats names as equal ignoring case, so the mirror does too. The one exception is a token with `replaces`. When every entry with the name has the SHA-256 in `replaces`, the mirror deletes any entry whose name differs in letter case and goes on to step 3, which moves the new file over the old one. If an entry has any other hash, the answer is `exists`.
-3. Move the file into the kind's folder under its original name.
-4. Record the upload id as used.
-5. Add the file to `listing.json` (section 5) and send an `upload` report to the hub (section 7). A failure in this step does not fail the upload.
+2. List the target folder. If any entry has the same name in any letter case, delete the partial and answer `exists`. This holds even when the bytes are the same. The hub treats names as equal ignoring case, so the mirror does too. The one exception is a token with `replaces`. When every entry with the name has the SHA-256 in `replaces`, the mirror deletes any entry whose name differs in letter case and goes on, and step 4 moves the new file over the old one. If an entry has any other hash, the answer is `exists`.
+3. If the catalogue the mirror holds lists the filename as removed, in any letter case, and does not list it again with a hash that is not removed, write an empty file named after the upload's SHA-256 in `private/state/uploaded/`. Sync keeps a file with this marker (section 6). If the marker cannot be written, answer `write_failed`.
+4. Move the file into the kind's folder under its original name.
+5. Record the upload id as used.
+6. Add the file to `listing.json` (section 5) and send an `upload` report to the hub (section 7). A failure in this step does not fail the upload.
 
 If the mirror cannot take the disk lock, read the target folder or move the file, it deletes the partial and answers `write_failed`. Any other failure before the file is in place also deletes the partial, and the answer is `internal_error`. After either, the uploader starts again from offset 0.
 
-A `GET` that answers `received` equal to `size` with `complete` set to `false` means a finish was cut short. The uploader sends any non-empty chunk, and the mirror finishes the upload from the bytes it holds (step 5 above).
+A `GET` that answers `received` equal to `size` with `complete` set to `false` means a finish was cut short. The uploader sends any non-empty chunk, and the mirror finishes the upload from the bytes it holds (step 6 above).
 
 ### Errors
 
@@ -198,7 +199,7 @@ An error response has the shape `{"error": "<code>"}`. `bad_offset` also carries
 | `bad_token` | 403 | The token does not parse, its signature does not verify or its payload breaks a rule. |
 | `wrong_mirror` | 403 | The token is valid but for another mirror. |
 | `expired` | 410 | A first chunk arrived after `start_by`. |
-| `removed` | 410 | The hash or filename is on the catalogue's removal list. |
+| `removed` | 410 | The hash is on the catalogue's removal list. |
 | `used` | 409 | This upload id has already finished. |
 | `bad_offset` | 409 | `X-Mirror-Offset` is not the number of bytes held. The body has `received`. |
 | `exists` | 409 | A file with this name, in any letter case, is already in the folder. |
@@ -403,7 +404,11 @@ Engine, replay and track removals go in `removed` like any other. A mirror on a 
 
 Unknown keys are allowed, at the top level and inside entries. The hub can add fields without breaking mirrors. Because the whole document is signed, a mirror cannot act on an unsigned extra field.
 
-A removal matches a file by its hash or by its filename in any letter case. The mirror deletes matching files during sync and refuses matching uploads.
+A removal matches a file by its hash. It also matches a file by its filename in any letter case, unless the catalogue lists that name again with a hash that is not removed. That is how the hub replaces a removed engine build with a new build of the same name. The removal entry keeps the old build's filename, and the new build is listed under it.
+
+During sync the mirror deletes every file a removal matches, except a file with an upload marker in `private/state/uploaded/`. The hub lists an upload only after a mirror reports it, so without the marker a sync could delete a new build before the catalogue lists it. The mirror deletes a marker once the catalogue lists or removes its hash. When the catalogue lists a new build under a removed name, the mirror fetches it from a peer and deletes any file under that name whose hash is removed.
+
+The mirror refuses an upload whose hash is removed (section 3). It does not refuse an upload by name.
 
 ### Verification order
 
