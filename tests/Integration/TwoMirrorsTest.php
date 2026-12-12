@@ -393,6 +393,62 @@ final class TwoMirrorsTest extends TestCase
         $this->assertFileDoesNotExist($this->paths('b')->engines() . '/' . self::ENGINE);
     }
 
+    /**
+     * The hub removes an engine build, a new build with the same name is uploaded to a, and only later does the
+     * catalogue list it. Both mirrors drop the old build, a keeps the upload meanwhile, and b then fetches it.
+     */
+    public function test_removed_engine_is_replaced_by_a_new_build_with_the_same_name(): void
+    {
+        $this->startBothMirrors();
+        $old = random_bytes(1000);
+        $new = random_bytes(1200);
+        $this->putEngine('a', $old);
+        $this->putEngine('b', $old);
+        $removal = ['sha256' => hash('sha256', $old), 'filename' => self::ENGINE, 'reason' => 'withdrawn', 'removed_at' => time()];
+        $this->publishToHub(1, [], [$removal]);
+        $this->assertSame(0, $this->sync('a'), implode("\n", $this->log));
+        $this->assertSame(0, $this->sync('b'), implode("\n", $this->log));
+        $this->assertFileDoesNotExist($this->paths('a')->engines() . '/' . self::ENGINE);
+        $this->assertFileDoesNotExist($this->paths('b')->engines() . '/' . self::ENGINE);
+
+        [$status] = $this->uploadChunk($this->uploadToken('up-old', 'engine', self::ENGINE, $old), 0, $old);
+        $this->assertSame(410, $status);
+        [$status] = $this->uploadChunk($this->uploadToken('up-new', 'engine', self::ENGINE, $new), 0, $new);
+        $this->assertSame(201, $status);
+
+        // The catalogue does not list the new build yet, so a must keep the upload through a sync.
+        $this->assertSame(0, $this->sync('a'), implode("\n", $this->log));
+        $this->assertSame(hash('sha256', $new), hash_file('sha256', $this->paths('a')->engines() . '/' . self::ENGINE));
+
+        $this->publishToHub(2, [], [$removal], ['engines' => [$this->engine($new)]]);
+        $this->assertSame(0, $this->sync('a'), implode("\n", $this->log));
+        $this->assertSame(0, $this->sync('b'), implode("\n", $this->log));
+
+        $this->assertSame(hash('sha256', $new), hash_file('sha256', $this->paths('a')->engines() . '/' . self::ENGINE));
+        $this->assertSame(hash('sha256', $new), hash_file('sha256', $this->paths('b')->engines() . '/' . self::ENGINE));
+    }
+
+    /** b still holds the old build when the catalogue lists the new one, so it swaps the old file for the new. */
+    public function test_old_build_still_on_disk_is_swapped_for_the_relisted_one(): void
+    {
+        $this->startBothMirrors();
+        $old = random_bytes(1000);
+        $new = random_bytes(1200);
+        $this->putEngine('a', $new);
+        $this->putEngine('b', $old);
+        $this->publishToHub(1, [], [[
+            'sha256' => hash('sha256', $old),
+            'filename' => self::ENGINE,
+            'reason' => 'withdrawn',
+            'removed_at' => time(),
+        ]], ['engines' => [$this->engine($new)]]);
+
+        $this->assertSame(0, $this->sync('b'), implode("\n", $this->log));
+
+        $this->assertSame(hash('sha256', $new), hash_file('sha256', $this->paths('b')->engines() . '/' . self::ENGINE));
+        $this->assertSame([hash('sha256', $new)], array_column(Listing::load($this->paths('b'))['engines'], 'sha256'));
+    }
+
     /** A mirror on the release before engines checks a peer listing with these rules, from Listing::isValidDoc. */
     public function test_a_listing_with_engines_passes_the_previous_release_rules(): void
     {

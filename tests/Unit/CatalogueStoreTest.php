@@ -270,7 +270,7 @@ final class CatalogueStoreTest extends TestCase
         }
     }
 
-    public function test_is_removed_matches_hash_or_filename_ignoring_case(): void
+    public function test_is_removed_matches_the_hash_only(): void
     {
         $k1 = Signer::keypair(1);
         $store = $this->store($k1['public']);
@@ -279,13 +279,26 @@ final class CatalogueStoreTest extends TestCase
         [$json, $sig] = $this->signed($doc, $k1['secret']);
         $store->accept($json, $sig);
 
-        $sha = str_repeat('a', 64);
-        $this->assertTrue($store->isRemoved($sha, 'anything.sd7'));
-        $this->assertTrue($store->isRemoved(str_repeat('c', 64), 'OLD.sd7'));
-        $this->assertTrue($store->isRemoved(str_repeat('c', 64), 'old.SD7'));
-        $this->assertTrue($store->isRemoved(str_repeat('c', 64), 'ünÏcode map.sd7'));
-        $this->assertTrue($store->isRemoved(str_repeat('b', 64), 'other.sd7'));
-        $this->assertFalse($store->isRemoved(str_repeat('c', 64), 'other.sd7'));
-        $this->assertFalse($store->isRemoved(strtoupper($sha) === $sha ? 'x' : strtoupper($sha), 'other.sd7'));
+        $this->assertTrue($store->isRemoved(str_repeat('a', 64)));
+        $this->assertTrue($store->isRemoved(str_repeat('b', 64)));
+        $this->assertFalse($store->isRemoved(str_repeat('c', 64)));
+        $this->assertFalse($store->isRemoved(str_repeat('A', 64)));
+    }
+
+    public function test_name_is_blocked_while_removed_and_not_relisted_with_a_new_hash(): void
+    {
+        $k1 = Signer::keypair(1);
+        $store = $this->store($k1['public']);
+        $doc = CatalogueTest::doc(1);
+        $doc['removed'][] = ['sha256' => str_repeat('b', 64), 'filename' => 'Ünïcode Map.SD7', 'reason' => 'x', 'removed_at' => 1];
+        $doc['removed'][] = ['sha256' => str_repeat('c', 64), 'filename' => 'relisted.sd7', 'reason' => 'x', 'removed_at' => 1];
+        $doc['archives'][] = ['filename' => 'Relisted.SD7', 'sha256' => str_repeat('d', 64)] + $doc['archives'][0];
+        [$json, $sig] = $this->signed($doc, $k1['secret']);
+        $store->accept($json, $sig);
+
+        $this->assertTrue($store->isNameBlocked('OLD.sd7'));
+        $this->assertTrue($store->isNameBlocked('ünÏcode map.sd7'));
+        $this->assertFalse($store->isNameBlocked('relisted.sd7'));
+        $this->assertFalse($store->isNameBlocked('other.sd7'));
     }
 }

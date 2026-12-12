@@ -219,6 +219,101 @@ final class SyncFetchTest extends TestCase
         $this->assertFileDoesNotExist($this->paths->engines() . '/' . $e['filename']);
     }
 
+    private const MAC = 'recoil_2026.09.03_arm64-macos.7z';
+
+    /** Holds a catalogue that removes the old build and lists the new one under the same name. */
+    private function holdReplacement(string $old, string $new): array
+    {
+        $e = self::engine(self::MAC, $new);
+        $this->hold([], [['sha256' => hash('sha256', $old), 'filename' => self::MAC, 'reason' => 'withdrawn', 'removed_at' => 1]], [$e]);
+        return $e;
+    }
+
+    public function test_removed_name_relisted_with_a_new_hash_is_fetched(): void
+    {
+        $e = $this->holdReplacement('old build', 'new build');
+        $this->peerHas('m2', [$e]);
+        $this->peerServes('m2', 'engines', self::MAC, 'new build');
+
+        $this->sync()->fetchMissing();
+
+        $this->assertSame('new build', file_get_contents($this->paths->engines() . '/' . self::MAC));
+    }
+
+    /** @return array{0: bool} whether listing.json already names the old file */
+    public static function listedOrNot(): array
+    {
+        return ['listed' => [true], 'not listed yet' => [false]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('listedOrNot')]
+    public function test_old_build_on_disk_is_swapped_for_the_relisted_one(bool $listed): void
+    {
+        $e = $this->holdReplacement('old build', 'new build');
+        $this->peerHas('m2', [$e]);
+        $this->peerServes('m2', 'engines', self::MAC, 'new build');
+        if (!$listed) {
+            Listing::write($this->paths, Listing::build($this->paths, null, self::NOW));
+        }
+        file_put_contents($this->paths->engines() . '/' . self::MAC, 'old build');
+        if ($listed) {
+            Listing::write($this->paths, Listing::build($this->paths, null, self::NOW));
+        }
+
+        $this->sync()->fetchMissing();
+
+        $this->assertSame('new build', file_get_contents($this->paths->engines() . '/' . self::MAC));
+        $this->assertSame([$e['sha256']], array_column(Listing::load($this->paths)['engines'], 'sha256'));
+        $this->assertEmpty(array_filter($this->log, static fn (string $l) => str_contains($l, 'conflict')));
+    }
+
+    public function test_removal_keeps_the_relisted_build_and_deletes_the_old_one(): void
+    {
+        $this->holdReplacement('old build', 'new build');
+        file_put_contents($this->paths->engines() . '/' . self::MAC, 'new build');
+        file_put_contents($this->paths->engines() . '/recoil_2026.09.03_amd64-linux.7z', 'old build');
+
+        $this->assertSame(['engines/recoil_2026.09.03_amd64-linux.7z'], $this->sync()->applyRemovals());
+        $this->assertSame('new build', file_get_contents($this->paths->engines() . '/' . self::MAC));
+    }
+
+    public function test_removed_name_nobody_relists_is_deleted_whatever_its_hash(): void
+    {
+        $this->hold([], [['sha256' => hash('sha256', 'old build'), 'filename' => self::MAC, 'reason' => 'withdrawn', 'removed_at' => 1]]);
+        file_put_contents($this->paths->engines() . '/' . self::MAC, 'other build');
+
+        $this->assertSame(['engines/' . self::MAC], $this->sync()->applyRemovals());
+    }
+
+    /** The hub lists an upload only after the mirror reports it, so a sync in between must not delete it. */
+    public function test_upload_under_a_removed_name_is_kept_until_the_catalogue_lists_it(): void
+    {
+        $this->hold([], [['sha256' => hash('sha256', 'old build'), 'filename' => self::MAC, 'reason' => 'withdrawn', 'removed_at' => 1]]);
+        file_put_contents($this->paths->engines() . '/' . self::MAC, 'new build');
+        $this->paths->ensureState();
+        touch($this->paths->uploaded() . '/' . hash('sha256', 'new build'));
+
+        $this->assertSame([], $this->sync()->applyRemovals());
+        $this->assertSame('new build', file_get_contents($this->paths->engines() . '/' . self::MAC));
+    }
+
+    public function test_upload_marker_is_dropped_once_the_catalogue_lists_or_removes_the_hash(): void
+    {
+        $this->paths->ensureState();
+        foreach (['new build', 'pulled build', 'pending build'] as $bytes) {
+            touch($this->paths->uploaded() . '/' . hash('sha256', $bytes));
+        }
+        $e = self::engine(self::MAC, 'new build');
+        $this->hold([], [
+            ['sha256' => hash('sha256', 'old build'), 'filename' => self::MAC, 'reason' => 'withdrawn', 'removed_at' => 1],
+            ['sha256' => hash('sha256', 'pulled build'), 'filename' => 'recoil_2_arm64-macos.7z', 'reason' => 'withdrawn', 'removed_at' => 1],
+        ], [$e]);
+
+        $this->sync()->applyRemovals();
+
+        $this->assertSame([hash('sha256', 'pending build')], array_values(array_diff(scandir($this->paths->uploaded()), ['.', '..'])));
+    }
+
     public function test_peer_listing_cap_counts_engines(): void
     {
         $a = self::archive('one.sd7', 'map bytes');
@@ -350,7 +445,7 @@ final class SyncFetchTest extends TestCase
         $this->assertSame(['https://m2.example/maps/one.sd7', 'https://m3.example/maps/one.sd7'], $tried);
     }
 
-    public function test_removed_filename_in_another_case_is_not_fetched(): void
+    public function test_removed_filename_relisted_in_another_case_with_a_new_hash_is_fetched(): void
     {
         $a = self::archive('One.sd7', 'abc');
         $this->hold([$a], [['sha256' => str_repeat('0', 64), 'filename' => 'ONE.SD7', 'reason' => 'withdrawn', 'removed_at' => 1]]);
@@ -359,7 +454,7 @@ final class SyncFetchTest extends TestCase
 
         $this->sync()->fetchMissing();
 
-        $this->assertSame([], $this->http->downloads);
+        $this->assertSame('abc', file_get_contents($this->paths->maps() . '/One.sd7'));
     }
 
     public function test_only_wrong_bytes_leaves_nothing_behind(): void

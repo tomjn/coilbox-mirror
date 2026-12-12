@@ -157,34 +157,27 @@ final class Sync
     }
 
     /**
-     * Returns the hashes and the lowercase filenames on the held catalogue's removal list, as sets.
+     * Deletes each file whose hash is removed, and each file whose name is removed unless the catalogue lists that
+     * name again with a new hash, or the file is an upload the catalogue has not listed yet.
      *
-     * @return array{array<string, true>, array<string, true>}
+     * @return list<string> deleted paths relative to the root
      */
-    private static function removedSets(?array $held): array
-    {
-        $hashes = [];
-        $names = [];
-        foreach ($held['removed'] ?? [] as $entry) {
-            $hashes[$entry['sha256']] = true;
-            $names[mb_strtolower($entry['filename'])] = true;
-        }
-        return [$hashes, $names];
-    }
-
-    /** @return list<string> deleted paths relative to the root */
     public function applyRemovals(): array
     {
-        [$hashes, $names] = self::removedSets($this->store->held());
+        $held = $this->store->held() ?? [];
+        $hashes = Catalogue::removedHashes($held);
+        $uploaded = $this->uploadMarkers($held, $hashes);
         if ($hashes === []) {
             return [];
         }
+        $names = Catalogue::blockedNames($held);
 
         $deleted = [];
-        $this->withDiskLock(function () use ($hashes, $names, &$deleted): void {
+        $this->withDiskLock(function () use ($hashes, $names, $uploaded, &$deleted): void {
             $listing = Listing::build($this->paths, Listing::load($this->paths), ($this->now)());
             foreach (Listing::entries($listing) as $file) {
-                if (!isset($hashes[$file['sha256']]) && !isset($names[mb_strtolower($file['filename'])])) {
+                $nameBlocked = isset($names[mb_strtolower($file['filename'])]) && !isset($uploaded[$file['sha256']]);
+                if (!isset($hashes[$file['sha256']]) && !$nameBlocked) {
                     continue;
                 }
                 $relative = Paths::folderFor($file['kind']) . '/' . $file['filename'];
@@ -210,6 +203,37 @@ final class Sync
         return $deleted;
     }
 
+    /**
+     * Returns the hashes with an upload marker, as a set. A marker is deleted once the catalogue lists or removes
+     * its hash, because the catalogue then decides what happens to the file.
+     *
+     * @param array<string, true> $removed
+     * @return array<string, true>
+     */
+    private function uploadMarkers(array $held, array $removed): array
+    {
+        $dir = $this->paths->uploaded();
+        $names = is_dir($dir) ? scandir($dir) : false;
+        if ($names === false || $held === []) {
+            return [];
+        }
+        $listed = [];
+        foreach (Catalogue::wanted($held) as $entry) {
+            $listed[$entry['sha256']] = true;
+        }
+        $markers = [];
+        foreach ($names as $name) {
+            if (preg_match('/\A[0-9a-f]{64}\z/', $name) !== 1) {
+                continue;
+            }
+            if ((isset($listed[$name]) || isset($removed[$name])) && @unlink("$dir/$name")) {
+                continue;
+            }
+            $markers[$name] = true;
+        }
+        return $markers;
+    }
+
     /** Downloads each archive the mirror lacks from a peer that lists it, and keeps only bytes that match the catalogue hash. */
     public function fetchMissing(): void
     {
@@ -224,19 +248,18 @@ final class Sync
         }
         $wanted = Catalogue::wanted($held);
         $own = Listing::load($this->paths) ?? Listing::build($this->paths, null, ($this->now)());
-        [$removedHashes, $removedNames] = self::removedSets($held);
+        $removedHashes = Catalogue::removedHashes($held);
 
         $missing = [];
         foreach ($wanted as $archive) {
-            if (
-                $this->isOnDisk($own, $archive)
-                || isset($removedHashes[$archive['sha256']])
-                || isset($removedNames[mb_strtolower($archive['filename'])])
-            ) {
+            // A removed filename does not block a wanted archive with a new hash. That is the hub replacing a
+            // removed build under the same name.
+            if ($this->isOnDisk($own, $archive) || isset($removedHashes[$archive['sha256']])) {
                 continue;
             }
+            // A file with a removed hash is not a conflict. place() swaps it for the new download.
             $clash = $this->nameTakenByOtherHash($own, $archive);
-            if ($clash !== null) {
+            if ($clash !== null && !isset($removedHashes[$clash['sha256']])) {
                 $this->log("conflict: {$clash['filename']} is already here with different bytes, not downloaded");
                 continue;
             }
@@ -258,7 +281,7 @@ final class Sync
                 $this->log('fetch stopped: out of time');
                 return;
             }
-            if (!$this->fetchOne($archive, $peers, $badPeers)) {
+            if (!$this->fetchOne($archive, $peers, $badPeers, $removedHashes)) {
                 return;
             }
         }
@@ -310,9 +333,10 @@ final class Sync
 
     /**
      * @param array<string, true> $badPeers base URLs that served a hash mismatch this run, added to here
+     * @param array<string, true> $removedHashes
      * @return bool false when the whole fetch should stop
      */
-    private function fetchOne(array $archive, array $peers, array &$badPeers): bool
+    private function fetchOne(array $archive, array $peers, array &$badPeers, array $removedHashes): bool
     {
         $folder = Paths::folderFor($archive['kind']);
         $partial = $this->paths->partial() . '/sync-' . $archive['sha256'];
@@ -346,16 +370,21 @@ final class Sync
                 continue;
             }
 
-            $this->place($archive, $folder, $partial);
+            $this->place($archive, $folder, $partial, $removedHashes);
             return true;
         }
         return true;
     }
 
-    /** Moves a verified partial into the kind folder unless the name is already taken. */
-    private function place(array $archive, string $folder, string $partial): void
+    /**
+     * Moves a verified partial into the kind folder unless the name is already taken. A file under the name whose
+     * hash is removed is deleted first, so a new build can replace a removed one.
+     *
+     * @param array<string, true> $removedHashes
+     */
+    private function place(array $archive, string $folder, string $partial, array $removedHashes): void
     {
-        $this->withDiskLock(function () use ($archive, $folder, $partial): void {
+        $this->withDiskLock(function () use ($archive, $folder, $partial, $removedHashes): void {
             $dir = $this->paths->dirFor($archive['kind']);
             $names = is_dir($dir) ? scandir($dir) : false;
             if ($names === false) {
@@ -369,6 +398,13 @@ final class Sync
                     continue;
                 }
                 $existing = @hash_file('sha256', "$dir/$name");
+                if (is_string($existing) && isset($removedHashes[$existing])) {
+                    if (@unlink("$dir/$name")) {
+                        $this->log("removed $folder/$name");
+                        continue;
+                    }
+                    $this->log("could not remove $folder/$name");
+                }
                 @unlink($partial);
                 if (is_string($existing) && hash_equals($archive['sha256'], $existing)) {
                     $this->log("$folder/$name is already present");

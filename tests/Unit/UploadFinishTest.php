@@ -389,6 +389,36 @@ final class UploadFinishTest extends TestCase
         $this->assertSame(0700, fileperms($this->paths->state() . '/used') & 0777);
     }
 
+    public function test_upload_under_a_removed_name_leaves_a_marker_so_sync_keeps_it(): void
+    {
+        file_put_contents($this->paths->catalogueJson(), Json::encode([
+            'archives' => [],
+            'removed' => [['sha256' => str_repeat('0', 64), 'filename' => 'TEST.SD7']],
+        ]));
+        $this->assertSame(201, $this->upload()->status);
+        $this->assertFileExists($this->paths->uploaded() . '/' . hash('sha256', $this->body));
+    }
+
+    public function test_upload_under_a_name_nobody_removed_leaves_no_marker(): void
+    {
+        $this->assertSame(201, $this->upload()->status);
+        $this->assertSame([], array_values(array_diff(scandir($this->paths->uploaded()), ['.', '..'])));
+    }
+
+    public function test_failed_upload_marker_write_fails_the_upload_and_places_nothing(): void
+    {
+        file_put_contents($this->paths->catalogueJson(), Json::encode([
+            'archives' => [],
+            'removed' => [['sha256' => str_repeat('0', 64), 'filename' => 'test.sd7']],
+        ]));
+        $this->assertSame(200, $this->post('abcd', '0')->status);
+        chmod($this->paths->uploaded(), 0500);
+        $r = $this->post('efghij', '4');
+        chmod($this->paths->uploaded(), 0700);
+        $this->assertSame(500, $r->status);
+        $this->assertFileDoesNotExist($this->paths->maps() . '/test.sd7');
+    }
+
     public function test_failed_used_marker_write_is_logged_and_still_returns_201(): void
     {
         $this->assertSame(200, $this->post('abcd', '0')->status);

@@ -87,19 +87,19 @@ final class CatalogueStore
         return $catalogue;
     }
 
-    /** True when the held catalogue lists this hash, or this filename in any letter case. */
-    public function isRemoved(string $sha256, string $filename): bool
+    /** True when the held catalogue lists this hash as removed. */
+    public function isRemoved(string $sha256): bool
     {
-        $name = mb_strtolower($filename);
-        foreach ($this->held()['removed'] ?? [] as $entry) {
-            if (
-                (is_string($entry['sha256'] ?? null) && hash_equals($entry['sha256'], $sha256))
-                || (is_string($entry['filename'] ?? null) && mb_strtolower($entry['filename']) === $name)
-            ) {
-                return true;
-            }
-        }
-        return false;
+        return isset(Catalogue::removedHashes($this->held() ?? [])[$sha256]);
+    }
+
+    /**
+     * True when the held catalogue lists this filename, in any letter case, as removed, and does not list it
+     * again with a hash that is not removed.
+     */
+    public function isNameBlocked(string $filename): bool
+    {
+        return isset(Catalogue::blockedNames($this->held() ?? [])[mb_strtolower($filename)]);
     }
 
     /** @return list<string> */

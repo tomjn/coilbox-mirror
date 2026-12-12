@@ -186,15 +186,25 @@ final class UploadReceiveTest extends TestCase
         $this->assertSame(['received' => 7, 'complete' => false], $r->body);
     }
 
-    public function test_upload_on_removal_list_is_refused(): void
+    public function test_upload_with_a_removed_hash_is_refused(): void
     {
         file_put_contents($this->paths->catalogueJson(), Json::encode([
-            'removed' => [['sha256' => str_repeat('0', 64), 'filename' => 'TEST MAP (V1.2) É.SD7']],
+            'removed' => [['sha256' => hash('sha256', $this->body), 'filename' => 'other.sd7']],
         ]));
         $r = $this->post('abcd', '0');
         $this->assertSame(410, $r->status);
         $this->assertSame(['error' => 'removed'], $r->body);
         $this->assertFileDoesNotExist($this->partial());
+    }
+
+    /** The hub signed the token after its own checks, which still refuse a removed map's name. */
+    public function test_upload_with_a_removed_name_and_a_new_hash_is_accepted(): void
+    {
+        file_put_contents($this->paths->catalogueJson(), Json::encode([
+            'removed' => [['sha256' => str_repeat('0', 64), 'filename' => 'TEST MAP (V1.2) É.SD7']],
+        ]));
+        $r = $this->post('abcd', '0');
+        $this->assertSame(200, $r->status);
     }
 
     public function test_unreadable_chunk_leaves_partial_length_unchanged(): void
